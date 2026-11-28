@@ -43,6 +43,11 @@ data class MonthStat(
         get() = if (activeDays > 0) (totalSteps / activeDays).toInt() else 0
 }
 
+data class BestDayRecord(
+    val dateKey: String,
+    val steps: Int
+)
+
 // Общий помощник для работы с датой и сохранением шагов
 object StepStorage {
     private val storageDateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
@@ -102,6 +107,12 @@ object StepStorage {
             val addedMeters = (deltaSteps * stepLengthCm) / 100.0
             val totalMeters = prefs.getFloat("total_distance_meters", 0f) + addedMeters.toFloat()
             editor.putFloat("total_distance_meters", totalMeters)
+        }
+
+        val bestSteps = prefs.getInt("best_day_steps", 0)
+        if (updatedStepsToday > bestSteps) {
+            editor.putInt("best_day_steps", updatedStepsToday)
+            editor.putString("best_day_date", today)
         }
 
         editor.apply()
@@ -257,6 +268,62 @@ object StepStorage {
             "${rec.id}|||${rec.dateKey}|||${rec.steps}|||${rec.stepLengthCm}|||$cleanNote"
         }
         prefs.edit().putString("saved_records_list", serialized).apply()
+    }
+
+    fun getBestDayRecord(context: Context): BestDayRecord? {
+        val prefs = context.getSharedPreferences("pedometer_prefs", Context.MODE_PRIVATE)
+        val steps = prefs.getInt("best_day_steps", 0)
+        val dateKey = prefs.getString("best_day_date", "") ?: ""
+        return if (steps > 0 && dateKey.isNotEmpty()) BestDayRecord(dateKey, steps) else null
+    }
+
+    // Выгружает все данные приложения в JSON-строку для сохранения в файл
+    fun exportBackupToJson(context: Context): String {
+        val prefs = context.getSharedPreferences("pedometer_prefs", Context.MODE_PRIVATE)
+        val root = org.json.JSONObject()
+
+        prefs.all.forEach { (key, value) ->
+            // Не сохраняем сырое значение датчика конкретного телефона, чтобы на новом устройстве не было сбоя
+            if (key != "last_sensor_value" && value != null) {
+                val item = org.json.JSONObject()
+                when (value) {
+                    is Int -> { item.put("type", "Int"); item.put("val", value) }
+                    is Long -> { item.put("type", "Long"); item.put("val", value) }
+                    is Float -> { item.put("type", "Float"); item.put("val", value.toDouble()) }
+                    is String -> { item.put("type", "String"); item.put("val", value) }
+                    is Boolean -> { item.put("type", "Boolean"); item.put("val", value) }
+                }
+                root.put(key, item)
+            }
+        }
+        return root.toString(2)
+    }
+
+    // Восстанавливает данные из JSON-строки
+    fun importBackupFromJson(context: Context, jsonString: String): Boolean {
+        return try {
+            val root = org.json.JSONObject(jsonString)
+            val prefs = context.getSharedPreferences("pedometer_prefs", Context.MODE_PRIVATE)
+            val editor = prefs.edit()
+            editor.clear()
+
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val item = root.getJSONObject(key)
+                when (item.getString("type")) {
+                    "Int" -> editor.putInt(key, item.getInt("val"))
+                    "Long" -> editor.putLong(key, item.getLong("val"))
+                    "Float" -> editor.putFloat(key, item.getDouble("val").toFloat())
+                    "String" -> editor.putString(key, item.getString("val"))
+                    "Boolean" -> editor.putBoolean(key, item.getBoolean("val"))
+                }
+            }
+            editor.apply()
+            true
+        } catch (e: Exception) {
+            false
+        }
     }
 }
 

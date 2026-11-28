@@ -103,7 +103,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun MainAppNavigation() {
     val context = LocalContext.current
-    // 0 = Сегодня, 1 = История, 2 = Сохранённые, 3 = Итоги
+    // 0 = Сегодня, 1 = История, 2 = Сохранённые, 3 = Статистика
     var selectedTab by remember { mutableIntStateOf(0) }
     var milestoneKm by remember { mutableStateOf<Int?>(null) }
 
@@ -138,7 +138,7 @@ fun MainAppNavigation() {
                     selected = selectedTab == 3,
                     onClick = { selectedTab = 3 },
                     icon = { Icon(Icons.Default.BarChart, contentDescription = null) },
-                    label = { Text("Итоги") }
+                    label = { Text("Статистика") }
                 )
             }
         }
