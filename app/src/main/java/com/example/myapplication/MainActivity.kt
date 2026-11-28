@@ -24,6 +24,8 @@ import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -195,6 +197,28 @@ fun PedometerScreen(onMilestoneReached: (Int) -> Unit = {}) {
     var stepLengthCm by remember { mutableIntStateOf(prefs.getInt("step_length_cm", 0)) }
     var showStepDialog by remember { mutableStateOf(false) }
     var showSaveTodayDialog by remember { mutableStateOf(false) }
+
+    // Состояния для режима «Прогулка»
+    var isWalkActive by remember { mutableStateOf(StepStorage.isWalkActive(context)) }
+    var walkSteps by remember { mutableIntStateOf(StepStorage.getCurrentWalkSteps(context)) }
+    var walkElapsedSec by remember { mutableLongStateOf(0L) }
+
+    // Для попапа после завершения прогулки: Triple(шаги, длительность_в_минутах, дата)
+    var finishedWalkSummary by remember { mutableStateOf<Triple<Int, Int, String>?>(null) }
+    var walkRecordToSave by remember { mutableStateOf<Pair<DayRecord, String>?>(null) }
+
+    // Секундомер прогулки (тикает каждую секунду, пока прогулка активна)
+    LaunchedEffect(isWalkActive) {
+        while (isWalkActive) {
+            val start = StepStorage.getWalkStartTime(context)
+            if (start > 0L) {
+                walkElapsedSec = ((System.currentTimeMillis() - start) / 1000L).coerceAtLeast(0L)
+            }
+            walkSteps = StepStorage.getCurrentWalkSteps(context)
+            kotlinx.coroutines.delay(1000L)
+        }
+    }
+
     var savedCount by remember { mutableIntStateOf(StepStorage.getSavedRecords(context).size) }
     var snackbarMessage by remember { mutableStateOf<String?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -262,6 +286,10 @@ fun PedometerScreen(onMilestoneReached: (Int) -> Unit = {}) {
                         val steps = StepStorage.updateStepsFromSensor(context, totalSinceBoot)
                         currentDateKey = StepStorage.getCurrentDateKey()
                         todaySteps = steps
+
+                        if (StepStorage.isWalkActive(context)) {
+                            walkSteps = StepStorage.getCurrentWalkSteps(context)
+                        }
 
                         // Проверяем на ходу, не достигнут ли новый рубеж (100 км, 200 км... или экватор)
                         val newMilestone = StepStorage.checkAndMarkNewMilestone(context)
@@ -371,6 +399,87 @@ fun PedometerScreen(onMilestoneReached: (Int) -> Unit = {}) {
                 Text("Сохранить сегодняшний день")
             }
 
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // Блок режима «Прогулка / Замер»
+            if (!isWalkActive) {
+                OutlinedButton(
+                    onClick = {
+                        StepStorage.startWalk(context)
+                        walkSteps = 0
+                        walkElapsedSec = 0L
+                        isWalkActive = true
+                    }
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Начать прогулку")
+                }
+            } else {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        val mins = walkElapsedSec / 60
+                        val secs = walkElapsedSec % 60
+                        val timeFormatted = String.format(Locale.getDefault(), "%02d:%02d", mins, secs)
+
+                        Text(
+                            text = "Идёт прогулка • $timeFormatted",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        val walkKmText = if (stepLengthCm > 0) {
+                            val km = (walkSteps * stepLengthCm) / 100_000f
+                            " (${String.format(Locale.getDefault(), "%.2f км", km)})"
+                        } else ""
+
+                        Text(
+                            text = "$walkSteps шагов$walkKmText",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        Button(
+                            onClick = {
+                                val finalSteps = StepStorage.getCurrentWalkSteps(context)
+                                val durationMins = ((walkElapsedSec + 30) / 60).toInt().coerceAtLeast(1)
+                                StepStorage.stopWalk(context)
+                                isWalkActive = false
+                                finishedWalkSummary = Triple(finalSteps, durationMins, currentDateKey)
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.error
+                            )
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Stop,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Завершить")
+                        }
+                    }
+                }
+            }
+
             Spacer(modifier = Modifier.height(24.dp))
 
             Text(
@@ -426,6 +535,60 @@ fun PedometerScreen(onMilestoneReached: (Int) -> Unit = {}) {
                 savedCount = StepStorage.getSavedRecords(context).size
                 showSaveTodayDialog = false
                 snackbarMessage = "Сегодняшний результат сохранён"
+            }
+        )
+    }
+
+    // Попап с итогами завершённой прогулки
+    finishedWalkSummary?.let { (wSteps, durationMins, dateKey) ->
+        AlertDialog(
+            onDismissRequest = { finishedWalkSummary = null },
+            title = { Text("Прогулка завершена") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Длительность: $durationMins мин")
+                    Text("Пройдено шагов: $wSteps", fontWeight = FontWeight.SemiBold)
+                    if (stepLengthCm > 0) {
+                        val wKm = (wSteps * stepLengthCm) / 100_000f
+                        Text("Расстояние: ${String.format(Locale.getDefault(), "%.2f км", wKm)}")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val rec = DayRecord(
+                        id = dateKey,
+                        dateKey = dateKey,
+                        steps = wSteps,
+                        stepLengthCm = stepLengthCm
+                    )
+                    savedCount = StepStorage.getSavedRecords(context).size
+                    walkRecordToSave = rec to "Прогулка ($durationMins мин)"
+                    finishedWalkSummary = null
+                }) {
+                    Text("В сохранённые")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { finishedWalkSummary = null }) {
+                    Text("Закрыть")
+                }
+            }
+        )
+    }
+
+    // Попап сохранения прогулки (если нажали «В сохранённые»)
+    walkRecordToSave?.let { (record, defaultNote) ->
+        SaveRecordDialog(
+            record = record,
+            savedCount = savedCount,
+            initialNote = defaultNote,
+            onDismiss = { walkRecordToSave = null },
+            onConfirmSave = { note ->
+                StepStorage.addSavedRecord(context, record.copy(note = note))
+                savedCount = StepStorage.getSavedRecords(context).size
+                walkRecordToSave = null
+                snackbarMessage = "Прогулка сохранена"
             }
         )
     }

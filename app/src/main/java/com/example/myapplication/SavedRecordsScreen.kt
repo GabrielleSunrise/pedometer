@@ -219,10 +219,11 @@ fun RecordDetailsDialog(
 fun SaveRecordDialog(
     record: DayRecord,
     savedCount: Int,
+    initialNote: String = "",
     onDismiss: () -> Unit,
     onConfirmSave: (note: String) -> Unit
 ) {
-    var noteInput by remember { mutableStateOf("") }
+    var noteInput by remember { mutableStateOf(initialNote) }
     val isFull = savedCount >= StepStorage.MAX_SAVED_RECORDS
 
     AlertDialog(

@@ -115,6 +115,11 @@ object StepStorage {
             editor.putString("best_day_date", today)
         }
 
+        // Если прогулка запущена, но стартовое значение датчика ещё не зафиксировано — фиксируем сейчас
+        if (prefs.getBoolean("walk_is_active", false) && prefs.getInt("walk_start_sensor", -1) == -1) {
+            editor.putInt("walk_start_sensor", totalSinceBoot)
+        }
+
         editor.apply()
         cleanupOldHistory(prefs)
         return updatedStepsToday
@@ -324,6 +329,46 @@ object StepStorage {
         } catch (e: Exception) {
             false
         }
+    }
+
+    // --- Режим «Прогулка / Замер» ---
+    fun startWalk(context: Context) {
+        val prefs = context.getSharedPreferences("pedometer_prefs", Context.MODE_PRIVATE)
+        val currentSensor = prefs.getInt("last_sensor_value", -1)
+        prefs.edit()
+            .putBoolean("walk_is_active", true)
+            .putLong("walk_start_time", System.currentTimeMillis())
+            .putInt("walk_start_sensor", currentSensor)
+            .apply()
+    }
+
+    fun isWalkActive(context: Context): Boolean {
+        val prefs = context.getSharedPreferences("pedometer_prefs", Context.MODE_PRIVATE)
+        return prefs.getBoolean("walk_is_active", false)
+    }
+
+    fun getWalkStartTime(context: Context): Long {
+        val prefs = context.getSharedPreferences("pedometer_prefs", Context.MODE_PRIVATE)
+        return prefs.getLong("walk_start_time", 0L)
+    }
+
+    fun getCurrentWalkSteps(context: Context): Int {
+        val prefs = context.getSharedPreferences("pedometer_prefs", Context.MODE_PRIVATE)
+        if (!prefs.getBoolean("walk_is_active", false)) return 0
+        val startSensor = prefs.getInt("walk_start_sensor", -1)
+        val currentSensor = prefs.getInt("last_sensor_value", -1)
+        return if (startSensor != -1 && currentSensor >= startSensor) {
+            currentSensor - startSensor
+        } else 0
+    }
+
+    fun stopWalk(context: Context) {
+        val prefs = context.getSharedPreferences("pedometer_prefs", Context.MODE_PRIVATE)
+        prefs.edit()
+            .putBoolean("walk_is_active", false)
+            .remove("walk_start_time")
+            .remove("walk_start_sensor")
+            .apply()
     }
 }
 
